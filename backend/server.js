@@ -1,61 +1,63 @@
 const express = require('express');
-const multer = require("multer");
+const fs = require('fs');
+const fsp = require('fs/promises');
+const path = require('path');
+
 const cors = require('cors');
 
 
 const app = express();
 
+const fileName = 'aditya.csv';
+
 app.use(cors());
 app.use(express.json());
 
 
-// where and how to save
-const storage = multer.diskStorage({
-    destination: (req, file, cb) => cb(null, 'uploads/'),
-    filename: (req, file, cb) => cb(null, `${Date.now()}-${file.originalname}`),
-});
+app.post('/api/file', (req, res) => {
+    let fileName = req.headers["x-file-name"];
+    const allowedMimes = ['text/csv'];
 
-// 2. File filter (validate file types)
-const fileFilter = (req, file, cb) => {
-    const allowedMimeTypes = ['text/csv'];
+    console.log('checking file extension and content type', fileName, req.headers["Content-Type"]);
 
-    console.log(file);
-
-    if(allowedMimeTypes.includes(file.mimetype)){
-        cb(null, true);
+    if(!allowedMimes.includes(req.headers['content-type']) || fileName.split('.').pop() != 'csv'){
+        return res.status(415).json({
+            success: false,
+            message: `Only ${allowedMimes.join(',')} file type is allowed`,
+        });
     }
-    else{
-        const err = new Error(`Only ${allowedMimeTypes.join(',')} files are allowed`);
-        err.statusCode = 415;
-        cb(err, false);
-    }
-};
 
-const upload = multer({
-    storage,
-    fileFilter,
-    limits: {
-      fileSize: 5 * 1024 * 1024, // 5 MB max per file
-    },
-});
+    console.log('creating write stream');
 
-app.post('/api/file', upload.single('file'), (req, res) => {
-    console.log(req);
+    const destination = path.join(__dirname, 'uploads', fileName)
+    const writeStream = fs.createWriteStream(destination);
 
-    res.status(200).json({
-        message: 'Endpoint is working',
+    // readable stream firing close event
+    req.on('aborted', () => {
+        writeStream.destroy();
+        fs.unlink(destination, () => {});
     });
+
+    req.pipe(writeStream);
+
+    console.log('created the pipe from req(readStream) to writestream', destination);
+
+    writeStream.on('finish', () => {
+        res.status(200).json({
+            message: 'File Uploaded',
+        });
+    });
+
+    writeStream.on('error', () => {
+        res.status(500).json({
+            message: 'Server error while uploading',
+        });
+    });
+    
 });
 
 
 app.use((err, req, res, next) => {
-    if(err instanceof multer.MulterError){
-        return res.status(err?.statusCode || 500).json({
-            success: 'false',
-            message: err.message,
-        });
-    }
-
 
     return res.status(500).json({
         success: false,
